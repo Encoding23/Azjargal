@@ -96,7 +96,7 @@ function petal(k,a,n,u,v,b){
   return {P,T,Up,arc:2*half*r};
 }
 
-const data=[];   // {s,b,f,tb,tf,ub,uf,delay,scale,kind,layer,row,hero,col}
+const data=[], petals=[];   // {s,b,f,tb,tf,ub,uf,delay,scale,kind,layer,row,hero,col}
 const pink=[new THREE.Color('#ff4d7d'),new THREE.Color('#ff8fab'),new THREE.Color('#ffc4d3'),new THREE.Color('#e8336a')];
 const green=[new THREE.Color('#3ddc84'),new THREE.Color('#7dffb0'),new THREE.Color('#2fb86c')];
 const scatter=()=>V(mix(-15,15,rnd()),mix(-9,10,rnd()),mix(-16,6,rnd()));
@@ -105,6 +105,7 @@ LAYERS.forEach((n,k)=>{
   const off=k*0.9;
   for(let j=0;j<n;j++){
     const a=off+j*2*Math.PI/n+(rnd()-.5)*0.2;
+    petals.push({k,a,n});
     const bloomLen=mix(0.5,1,k/(K-1))*1.12*S;
     const rows=Math.floor(bloomLen/(H*1.25));
     for(let ri=0;ri<rows;ri++){
@@ -164,10 +165,15 @@ for(let i=0;i<10;i++){const d=data[(rnd()*data.length)|0]; d.hero=1; d.s=V(mix(-
 // the one word the camera flies to: Mongolian, on an outer petal facing the camera at the focus moment
 const FOCUS_T=11.2, fy=.6+FOCUS_T*.12, fdir=V(Math.sin(fy),0,Math.cos(fy));
 let focus=null,best=-9;
-for(const d of data){ if(d.kind||d.layer<.8||d.v<.42||d.v>.62||Math.abs(d.u)>.25)continue;
+for(const d of data){ if(d.kind||d.layer<.99||d.v<.42||d.v>.62||Math.abs(d.u)>.25)continue;
   const sc=V(d.b.x,0,d.b.z).normalize().dot(fdir); if(sc>best){best=sc;focus=d;} }
-Object.assign(focus,{row:0,delay:0,scale:2.4,hero:2,col:new THREE.Color('#fff0f4')});
+const FS=1.55;
+Object.assign(focus,{row:0,delay:0,scale:FS,hero:2,col:new THREE.Color('#fff0f4')});
 const fN=focus.tb.clone().cross(focus.ub).normalize();
+// clear the words the bigger Mongolian word would overlap, so it reads like text written on the petal
+for(let i=data.length-1;i>=0;i--){const d=data[i]; if(d===focus||d.kind)continue;
+  const q=d.b.clone().sub(focus.b);
+  if(Math.abs(q.dot(focus.tb))<W*(FS+1)*.5*1.05&&Math.abs(q.dot(focus.ub))<H*(FS+1)*.5*1.15&&Math.abs(q.dot(fN))<H*3)data.splice(i,1);}
 const N=data.length;
 document.getElementById('tot').textContent=N.toLocaleString('en-US');
 document.getElementById('nlt').textContent=NL;
@@ -185,7 +191,7 @@ buf('aR',2,(d,a,o)=>{a[o]=d.row;a[o+1]=d.hero||0;});
 buf('aC',3,(d,a,o)=>{a[o]=d.col.r;a[o+1]=d.col.g;a[o+2]=d.col.b;});
 geo.instanceCount=N;
 
-const uni={uTex:{value:tex},uBud:{value:0},uStem:{value:0},uBloom:{value:0},uTime:{value:0},uH:{value:H},uFocus:{value:0}};
+const uni={uTex:{value:tex},uBud:{value:0},uStem:{value:0},uBloom:{value:0},uTime:{value:0},uH:{value:H},uFocus:{value:0},uSurf:{value:0}};
 const mat=new THREE.ShaderMaterial({
   uniforms:uni, transparent:true, depthWrite:false, blending:THREE.AdditiveBlending, side:THREE.DoubleSide,
   vertexShader:`
@@ -206,14 +212,14 @@ const mat=new THREE.ShaderMaterial({
     T=normalize(mix(vec3(1.,0.,0.),T,p)); U=normalize(mix(vec3(0.,1.,0.),U,p)); U=normalize(U-T*dot(U,T));
     float hero=step(.5,aR.y)*step(aR.y,1.5), foc=step(1.5,aR.y);
     float sc=uH*aM.y*mix(mix(4.5,16.,hero),1.,p);
-    pos+=T*position.x*sc*8.+U*position.y*sc;
+    pos+=T*position.x*sc*8.+U*position.y*sc+cross(T,U)*.018*p;
     float col=mod(aR.x,4.), row=floor(aR.x/4.);
     vUv=vec2((col+uv.x)/4.,(31.-row+uv.y)/32.);
     vec3 cHero=vec3(.45,1.,.7);
     vC=mix(mix(aC,cHero,hero),aC,p);
     float tw=.75+.25*sin(uTime*2.+d*90.);
-    vA=mix(mix(.55,1.,hero)*tw,petal?mix(.45,.9,bl)*mix(.55,1.,aM.w):.8,p)*(1.-.35*uFocus);
-    if(foc>.5){vC=vec3(1.,.93,.96)*1.15;vA=1.;}
+    vA=mix(mix(.55,1.,hero)*tw,petal?mix(.45,.9,bl)*mix(.55,1.,aM.w):.8,p)*(1.-.12*uFocus);
+    if(foc>.5){vC=vec3(1.,.9,.94);vA=1.;}
     gl_Position=projectionMatrix*viewMatrix*vec4(pos,1.);
   }`,
   fragmentShader:`
@@ -221,7 +227,28 @@ const mat=new THREE.ShaderMaterial({
   void main(){float a=texture2D(uTex,vUv).a*vA; if(a<.01)discard; gl_FragColor=vec4(vC*a,a);}`
 });
 const scene=new THREE.Scene();
-const mesh=new THREE.Mesh(geo,mat); mesh.frustumCulled=false; scene.add(mesh);
+const mesh=new THREE.Mesh(geo,mat); mesh.frustumCulled=false; mesh.renderOrder=1; scene.add(mesh);
+
+// the petals themselves: a dark velvet-red skin under the words (hides the words behind it, like the reel close-up)
+const surf=(()=>{const GU=24,GV=36,pb=[],pf=[],pl=[],pv=[],idx=[];
+  petals.forEach(({k,a,n})=>{const o=pb.length/3;
+    for(let j=0;j<=GV;j++)for(let i=0;i<=GU;i++){const u=mix(-1,1,i/GU),v=j/GV,A=petal(k,a,n,u,v,0).P,B=petal(k,a,n,u,v,1).P;
+      pb.push(A.x,A.y,A.z);pf.push(B.x,B.y,B.z);pl.push(k/(K-1));pv.push(u,v);}
+    for(let j=0;j<GV;j++)for(let i=0;i<GU;i++){const q=o+j*(GU+1)+i;idx.push(q,q+1,q+GU+1,q+1,q+GU+2,q+GU+1);}});
+  const g2=new THREE.BufferGeometry();
+  g2.setAttribute('position',new THREE.Float32BufferAttribute(pb,3));g2.setAttribute('aF',new THREE.Float32BufferAttribute(pf,3));
+  g2.setAttribute('aL',new THREE.Float32BufferAttribute(pl,1));g2.setAttribute('aUV',new THREE.Float32BufferAttribute(pv,2));g2.setIndex(idx);
+  const m2=new THREE.ShaderMaterial({uniforms:uni,transparent:true,depthWrite:false,side:THREE.DoubleSide,
+    vertexShader:`attribute vec3 aF; attribute float aL; attribute vec2 aUV; uniform float uBloom; varying vec2 vP; varying vec3 vW;
+    float ease(float x){x=clamp(x,0.,1.);return x*x*(3.-2.*x);}
+    void main(){float bl=ease(uBloom*1.45-(1.-aL)*.45); vec3 p=mix(position,aF,bl); vP=aUV; vW=p; gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);}`,
+    fragmentShader:`uniform float uSurf; varying vec2 vP; varying vec3 vW; uniform float uFocus;
+    float h(vec3 p){return fract(sin(dot(p,vec3(127.1,311.7,74.7)))*43758.5453);}
+    void main(){float edge=smoothstep(.75,1.,abs(vP.x))+smoothstep(.8,1.,vP.y)*.6;
+      vec3 c=mix(vec3(.03,.002,.007),vec3(.085,.007,.02),vP.y*.8+.2)*(.85+.3*h(floor(vW*400.)/400.));
+      c=mix(c,vec3(.12,.02,.04),edge*.5);
+      gl_FragColor=vec4(c,uSurf*mix(mix(.93,.7,edge),1.,uFocus));}`});
+  const m=new THREE.Mesh(g2,m2); m.frustumCulled=false; m.renderOrder=0; scene.add(m); return m2;})();
 
 // tiny stars
 {const n=500,p=new Float32Array(n*3);for(let i=0;i<n*3;i++)p[i]=(rnd()-.5)*80;
@@ -271,6 +298,7 @@ function frame(now){
   uni.uBud.value=ease((T-2.5)/6);
   uni.uStem.value=ease((T-7.5)/4.5);
   uni.uBloom.value=ease((T-13.6)/7);
+  uni.uSurf.value=ease((T-6.8)/2)*(1-ease((T-15.2)/2.2)); surf.depthWrite=uni.uSurf.value>.5;
   const f=x=>Math.min(1,Math.max(0,x*3));
   const fr=(nP*f(uni.uBud.value)+nS*f(uni.uStem.value))/N;
   cnt.textContent=Math.round(N*fr).toLocaleString('en-US');
@@ -283,11 +311,12 @@ function frame(now){
   cam.position.set(Math.sin(yaw)*Math.cos(pitch)*r,ty+Math.sin(pitch)*r,Math.cos(yaw)*Math.cos(pitch)*r);
   // fly in to the Mongolian word, hold, then pull back
   const w=T<12.6?ease((T-8.4)/2.8):1-ease((T-13.4)/2.6);
-  uni.uFocus.value=ease(w*1.4-.4);
+  uni.uFocus.value=ease(w*1.4-.4); bloom.strength=.9-.65*uni.uFocus.value;
   const look=V(0,ty,0);
   if(w>0){
-    const ww=H*2.4*8, d=Math.max(.45,ww/(.7*2*Math.tan(Math.PI/8)*cam.aspect));
-    const fp=focus.b.clone().addScaledVector(fN,d);
+    const ww=H*FS*8, d=Math.max(.3,ww/(.62*2*Math.tan(Math.PI/8)*cam.aspect));
+    const th=mix(-.5,.25,ease((T-9)/6)), ph=.32;   // slow oblique glide across the petal
+    const fp=focus.b.clone().addScaledVector(fN,d*Math.cos(th)*Math.cos(ph)).addScaledVector(focus.tb,d*Math.sin(th)).addScaledVector(focus.ub,-d*Math.sin(ph));
     cam.position.lerp(fp,w); look.lerp(focus.b,w);
     cam.up.set(0,1,0).lerp(focus.ub,w).normalize();
   } else cam.up.set(0,1,0);
